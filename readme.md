@@ -105,6 +105,7 @@ iso20022-clearing-engine
 #### Deterministic Finite State Machine
 Every payment lifecycle transition is governed by PaymentStateMachine.apply(State, Event):
 
+```text
 Current State  Triggering Event  Next State  ISO 20022 Code 
  -------------  ----------------  ----------  --------------
  INITIATED  PASS_AML  AML_CHECKED  - 
@@ -116,6 +117,7 @@ Current State  Triggering Event  Next State  ISO 20022 Code
  CLEARED  CONFIRM_SETTLEMENT  SETTLED  - 
  CLEARED  REJECT_BY_CENTRAL_BANK  REJECTED  AC04 (Closed Account) 
  SETTLED / REJECTED  *Any Event*  InvalidTransition  - (Immutable Terminal State) 
+```
 
 #### Append-Only Double-Entry Ledger & Transactional Outbox
 * Database Immutability: A PostgreSQL BEFORE UPDATE OR DELETE trigger (trg_immutable_ledger) blocks any modification or deletion of historical rows in ledger_entries.
