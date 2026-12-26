@@ -1,0 +1,278 @@
+asyncapi: 3.0.0
+info:
+  title: ISO 20022 Clearing & Settlement Engine - Kafka Event Contracts
+  version: 1.0.0
+  description: >
+    Formal asynchronous event contracts governing inbound ISO 20022 pacs.008
+    interbank credit transfers, outbound pacs.002 status reports, and Dead Letter
+    Queue (DLQ) envelopes within the Imperative Shell.
+  contact:
+    name: Core Clearing Architecture Team
+    email: clearing-arch@bank.internal
+
+defaultContentType: application/xml
+
+servers:
+  productionKafka:
+    host: kafka-broker.clearing.internal:9092
+    protocol: kafka
+    protocolVersion: "3.8"
+    description: Production mTLS-secured Apache Kafka cluster (ACKS=all, MinISR=2)
+    security:
+      - $ref: '#/components/securitySchemes/mTLS'
+
+  localTestcontainers:
+    host: localhost:9092
+    protocol: kafka
+    description: Ephemeral Testcontainers Kafka broker for E2E verification
+
+channels:
+  inboundPaymentChannel:
+    address: clearing.iso20022.pacs008.inbound
+    title: Inbound ISO 20022 pacs.008 Credit Transfers
+    description: >
+      Raw ISO 20022 pacs.008.001.08 XML messages submitted by participating financial institutions.
+      Partitioned by Debtor IBAN or BICFI to guarantee strict sequential ordering per account.
+    parameters:
+      partitionKey:
+        description: Debtor IBAN (e.g., BG80BNBG96611020345678) or Debtor BICFI.
+    bindings:
+      kafka:
+        topic: clearing.iso20022.pacs008.inbound
+        partitions: 24
+        replicas: 3
+        topicConfiguration:
+          cleanup.policy: [delete]
+          retention.ms: 604800000 # 7 days
+    messages:
+      pacs008InboundMessage:
+        $ref: '#/components/messages/Pacs008InboundMessage'
+
+  outboundStatusChannel:
+    address: clearing.iso20022.pacs002.outbound
+    title: Outbound ISO 20022 pacs.002 Payment Status Reports
+    description: >
+      Generated ISO 20022 pacs.002.001.10 status reports emitted via the Transactional Outbox
+      relay upon reaching terminal states (SETTLED -> ACCP, REJECTED -> RJCT).
+    parameters:
+      partitionKey:
+        description: Original Debtor IBAN or Message ID.
+    bindings:
+      kafka:
+        topic: clearing.iso20022.pacs002.outbound
+        partitions: 24
+        replicas: 3
+        topicConfiguration:
+          cleanup.policy: [delete]
+          retention.ms: 2592000000 # 30 days
+    messages:
+      pacs002OutboundMessage:
+        $ref: '#/components/messages/Pacs002OutboundMessage'
+
+  deadLetterChannel:
+    address: clearing.iso20022.dlq
+    title: Poison-Pill & Schema Violation Dead Letter Queue
+    description: >
+      Captures unparseable XML payloads, XSD schema violations (FF01), or messages
+      missing mandatory correlation headers without blocking consumer partition progress.
+    bindings:
+      kafka:
+        topic: clearing.iso20022.dlq
+        partitions: 6
+        replicas: 3
+        topicConfiguration:
+          cleanup.policy: [delete]
+          retention.ms: 7776000000 # 90 days for regulatory audit
+    messages:
+      dlqMessage:
+        $ref: '#/components/messages/DeadLetterMessage'
+
+operations:
+  consumePacs008:
+    action: receive
+    channel:
+      $ref: '#/channels/inboundPaymentChannel'
+    summary: Consume inbound pacs.008 credit transfer for deterministic clearing evaluation.
+    bindings:
+      kafka:
+        groupId:
+          type: string
+          const: clearing-engine-consumer-group
+        clientId:
+          type: string
+          pattern: '^clearing-shell-[a-z0-9-]+$'
+    messages:
+      - $ref: '#/channels/inboundPaymentChannel/messages/pacs008InboundMessage'
+
+  publishPacs002:
+    action: send
+    channel:
+      $ref: '#/channels/outboundStatusChannel'
+    summary: Publish pacs.002 settlement confirmation or rejection report via Outbox relay.
+    bindings:
+      kafka:
+        acks: all
+        enableIdempotence: true
+    messages:
+      - $ref: '#/channels/outboundStatusChannel/messages/pacs002OutboundMessage'
+
+  publishDeadLetter:
+    action: send
+    channel:
+      $ref: '#/channels/deadLetterChannel'
+    summary: Route invalid or non-compliant payloads to the Dead Letter Queue.
+    bindings:
+      kafka:
+        acks: all
+        enableIdempotence: true
+    messages:
+      - $ref: '#/channels/deadLetterChannel/messages/dlqMessage'
+
+components:
+  securitySchemes:
+    mTLS:
+      type: X509
+      description: Mutual TLS client certificate authentication required by Kafka brokers.
+
+  messages:
+    Pacs008InboundMessage:
+      name: Pacs008InboundMessage
+      title: ISO 20022 FIToFICustomerCreditTransfer (pacs.008.001.08)
+      summary: Interbank customer credit transfer initiation message.
+      contentType: application/xml
+      headers:
+        type: object
+        required:
+          - X-Message-Id
+          - X-UETR
+          - X-Trace-Id
+        properties:
+          X-Message-Id:
+            type: string
+            minLength: 1
+            maxLength: 35
+            description: ISO 20022 Group Header Message Identification (<MsgId>).
+            examples:
+              - MSG-20261217-00001
+          X-UETR:
+            type: string
+            format: uuid
+            description: Unique End-to-End Transaction Reference (<UETR>) used as idempotency key.
+            examples:
+              - 97ed4827-7b6f-4491-a06f-b548d5a7512d
+          X-Trace-Id:
+            type: string
+            pattern: '^[0-9a-f]{32}$'
+            description: W3C Trace Context 128-bit trace identifier for distributed observability.
+            examples:
+              - 4bf92f3577b34da6a3ce929d0e0e4736
+      payload:
+        type: string
+        description: UTF-8 XML document strictly conforming to urn:iso:std:iso:20022:tech:xsd:pacs.008.001.08.
+        examples:
+          - |
+            <?xml version="1.0" encoding="UTF-8"?>
+            <Document xmlns="urn:iso:std:iso:20022:tech:xsd:pacs.008.001.08">
+                <FIToFICstmrCdtTrf>
+                    <GrpHdr>
+                        <MsgId>MSG-20261217-00001</MsgId>
+                        <CreDtTm>2026-12-17T09:00:00Z</CreDtTm>
+                        <NbOfTxs>1</NbOfTxs>
+                        <SttlmInf><SttlmMtd>CLRG</SttlmMtd></SttlmInf>
+                    </GrpHdr>
+                    <CdtTrfTxInf>
+                        <PmtId>
+                            <EndToEndId>E2E-9988776655</EndToEndId>
+                            <UETR>97ed4827-7b6f-4491-a06f-b548d5a7512d</UETR>
+                        </PmtId>
+                        <IntrBkSttlmAmt Ccy="EUR">10000.00</IntrBkSttlmAmt>
+                        <ChrgBr>SLEV</ChrgBr>
+                        <DbtrAcct><Id><IBAN>BG80BNBG96611020345678</IBAN></Id></DbtrAcct>
+                        <DbtrAgt><FinInstnId><BICFI>BNBGBGSF</BICFI></FinInstnId></DbtrAgt>
+                        <CdtrAgt><FinInstnId><BICFI>UNCRBGSF</BICFI></FinInstnId></CdtrAgt>
+                        <CdtrAcct><Id><IBAN>BG18RZBB91550123456789</IBAN></Id></CdtrAcct>
+                    </CdtTrfTxInf>
+                </FIToFICstmrCdtTrf>
+            </Document>
+
+    Pacs002OutboundMessage:
+      name: Pacs002OutboundMessage
+      title: ISO 20022 FIToFIPaymentStatusReport (pacs.002.001.10)
+      summary: Clearing and settlement outcome notification.
+      contentType: application/xml
+      headers:
+        type: object
+        required:
+          - X-Original-Message-Id
+          - X-UETR
+          - X-Clearing-Status
+          - X-Trace-Id
+        properties:
+          X-Original-Message-Id:
+            type: string
+            maxLength: 35
+            examples:
+              - MSG-20261217-00001
+          X-UETR:
+            type: string
+            format: uuid
+            examples:
+              - 97ed4827-7b6f-4491-a06f-b548d5a7512d
+          X-Clearing-Status:
+            type: string
+            enum: [ACCP, RJCT]
+            description: ACCP = Accepted Customer Profile / Settled, RJCT = Rejected.
+          X-Iso-Reason-Code:
+            type: string
+            enum: [AC04, AM04, RR04, FF01]
+            description: Present only when X-Clearing-Status is RJCT.
+          X-Trace-Id:
+            type: string
+            pattern: '^[0-9a-f]{32}$'
+      payload:
+        type: string
+        description: UTF-8 XML document strictly conforming to urn:iso:std:iso:20022:tech:xsd:pacs.002.001.10.
+
+    DeadLetterMessage:
+      name: DeadLetterMessage
+      title: Unprocessable Message Envelope
+      summary: Structured JSON diagnostic wrapper for rejected/malformed Kafka records.
+      contentType: application/json
+      payload:
+        type: object
+        required:
+          - originalTopic
+          - partition
+          - offset
+          - reasonCode
+          - errorMessage
+          - failedAt
+          - rawPayload
+        properties:
+          originalTopic:
+            type: string
+            examples:
+              - clearing.iso20022.pacs008.inbound
+          partition:
+            type: integer
+            format: int32
+          offset:
+            type: integer
+            format: int64
+          reasonCode:
+            type: string
+            enum: [FF01]
+            examples:
+              - FF01
+          errorMessage:
+            type: string
+            examples:
+              - "XSD Validation failed: cvc-pattern-valid: Value 'EURO' is not facet-valid"
+          failedAt:
+            type: string
+            format: date-time
+            examples:
+              - "2026-12-17T09:00:00.145Z"
+          rawPayload:
+            type: string
+            description: Original unparsed message payload preserved for forensic inspection.

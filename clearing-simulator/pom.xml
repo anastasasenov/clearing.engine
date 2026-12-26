@@ -1,0 +1,71 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<project xmlns="http://maven.apache.org/POM/4.0.0"
+         xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
+         xsi:schemaLocation="http://maven.apache.org/POM/4.0.0 https://maven.apache.org/xsd/maven-4.0.0.xsd">
+    <modelVersion>4.0.0</modelVersion>
+
+    <parent>
+        <groupId>com.clearing</groupId>
+        <artifactId>iso20022-clearing-engine</artifactId>
+        <version>1.0.0-SNAPSHOT</version>
+    </parent>
+
+    <artifactId>clearing-simulator</artifactId>
+    <packaging>jar</packaging>
+
+    <name>ISO 20022 Clearing Engine - External Gateway Simulators</name>
+    <description>
+        Standalone WireMock test harness simulating Central Bank RTGS/SEPA settlement
+        responses (ACCP, AC04, AM04) and OFAC/EU sanctions screening registries (RR04),
+        validated directly against the OpenAPI 3.1.0 gateway contract.
+    </description>
+
+    <dependencies>
+        <!-- WireMock HTTP Server (Compile scope so clearing-shell can embed it in E2E tests) -->
+        <dependency>
+            <groupId>org.wiremock</groupId>
+            <artifactId>wiremock-standalone</artifactId>
+        </dependency>
+
+        <!-- Jackson JSON Processing (Managed via Spring Boot BOM in parent) -->
+        <dependency>
+            <groupId>com.fasterxml.jackson.core</groupId>
+            <artifactId>jackson-databind</artifactId>
+        </dependency>
+        <dependency>
+            <groupId>com.fasterxml.jackson.datatype</groupId>
+            <artifactId>jackson-datatype-jsr310</artifactId>
+        </dependency>
+
+        <!-- OpenAPI 3.1 Contract Validator & JUnit 5 for Simulator Self-Verification -->
+        <dependency>
+            <groupId>com.atlassian.oai</groupId>
+            <artifactId>swagger-request-validator-wiremock</artifactId>
+            <scope>test</scope>
+        </dependency>
+        <dependency>
+            <groupId>org.junit.jupiter</groupId>
+            <artifactId>junit-jupiter</artifactId>
+            <scope>test</scope>
+        </dependency>
+        <dependency>
+            <groupId>org.slf4j</groupId>
+            <artifactId>slf4j-simple</artifactId>
+            <scope>test</scope>
+        </dependency>
+    </dependencies>
+
+    <build>
+        <resources>
+            <!-- Bundle shared OpenAPI contract from root /contracts directory into classpath -->
+            <resource>
+                <directory>${project.basedir}/../contracts</directory>
+                <targetPath>contracts</targetPath>
+                <includes>
+                    <include>openapi-centralbank-gateway.yaml</include>
+                </includes>
+            </resource>
+        </resources>
+    </build>
+</project>
+

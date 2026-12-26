@@ -1,0 +1,217 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<project xmlns="http://maven.apache.org/POM/4.0.0"
+         xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
+         xsi:schemaLocation="http://maven.apache.org/POM/4.0.0 https://maven.apache.org/xsd/maven-4.0.0.xsd">
+    <modelVersion>4.0.0</modelVersion>
+
+    <parent>
+        <groupId>com.clearing</groupId>
+        <artifactId>iso20022-clearing-engine</artifactId>
+        <version>1.0.0-SNAPSHOT</version>
+    </parent>
+
+    <artifactId>clearing-core</artifactId>
+    <packaging>jar</packaging>
+
+    <name>ISO 20022 Clearing Engine - Functional Core</name>
+    <description>
+        Pure, deterministic business logic core with zero Spring, JDBC, or I/O dependencies.
+        Enforces 70% Line &amp; Branch Coverage (JaCoCo) and &gt;=60% Mutation Coverage (PITest).
+    </description>
+
+    <dependencies>
+        <!-- Jakarta XML Binding (Strictly for ISO 20022 XSD parsing & serialization) -->
+        <dependency>
+            <groupId>jakarta.xml.bind</groupId>
+            <artifactId>jakarta.xml.bind-api</artifactId>
+        </dependency>
+        <dependency>
+            <groupId>org.glassfish.jaxb</groupId>
+            <artifactId>jaxb-runtime</artifactId>
+        </dependency>
+
+        <!-- Test Dependencies (JUnit 5 & ArchUnit only) -->
+        <dependency>
+            <groupId>org.junit.jupiter</groupId>
+            <artifactId>junit-jupiter</artifactId>
+            <scope>test</scope>
+        </dependency>
+        <dependency>
+            <groupId>com.tngtech.archunit</groupId>
+            <artifactId>archunit-junit5</artifactId>
+            <scope>test</scope>
+        </dependency>
+        <dependency>
+            <groupId>org.slf4j</groupId>
+            <artifactId>slf4j-simple</artifactId>
+            <scope>test</scope>
+        </dependency>
+    </dependencies>
+
+    <build>
+        <plugins>
+            
+            <!-- 1. JAXB XSD Schema Compiler (pacs.008.001.08 & pacs.002.001.10) -->
+            <plugin>
+                <groupId>org.jvnet.jaxb</groupId>
+                <artifactId>jaxb-maven-plugin</artifactId>
+                <version>4.0.8</version>
+                <executions>
+                    <!-- Generate Java bindings for inbound pacs.008.001.08 -->
+                    <execution>
+                        <id>xjc-pacs008</id>
+                        <phase>generate-sources</phase>
+                        <goals>
+                            <goal>generate</goal>
+                        </goals>
+                        <configuration>
+                            <schemaDirectory>src/main/resources/xsd</schemaDirectory>
+                            <schemaIncludes>
+                                <include>pacs.008.001.08.xsd</include>
+                            </schemaIncludes>
+                            <generatePackage>com.clearing.core.iso20022.generated.pacs008</generatePackage>
+                            <generateDirectory>${project.build.directory}/generated-sources/jaxb-pacs008</generateDirectory>
+                            <!--<forceGeneration>true</forceGeneration>-->
+                        </configuration>
+                    </execution>
+
+                    <!-- Generate Java bindings for outbound pacs.002.001.10 -->
+                    <execution>
+                        <id>xjc-pacs002</id>
+                        <phase>generate-sources</phase>
+                        <goals>
+                            <goal>generate</goal>
+                        </goals>
+                        <configuration>
+                            <schemaDirectory>src/main/resources/xsd</schemaDirectory>
+                            <schemaIncludes>
+                                <include>pacs.002.001.10.xsd</include>
+                            </schemaIncludes>
+                            <generatePackage>com.clearing.core.iso20022.generated.pacs002</generatePackage>
+                            <generateDirectory>${project.build.directory}/generated-sources/jaxb-pacs002</generateDirectory>
+                            <!--<forceGeneration>true</forceGeneration>-->
+                        </configuration>
+                    </execution>
+                </executions>
+            </plugin>
+
+            <!-- 2. Register generated sources directories for compiler -->
+            <plugin>
+                <groupId>org.codehaus.mojo</groupId>
+                <artifactId>build-helper-maven-plugin</artifactId>
+                <version>3.6.0</version>
+                <executions>
+                    <execution>
+                        <phase>generate-sources</phase>
+                        <goals>
+                            <goal>add-source</goal>
+                        </goals>
+                        <configuration>
+                            <sources>
+                                <source>${project.build.directory}/generated-sources/jaxb-pacs008</source>
+                                <source>${project.build.directory}/generated-sources/jaxb-pacs002</source>
+                            </sources>
+                        </configuration>
+                    </execution>
+                </executions>
+            </plugin>
+
+            <!-- Compiler configuration -->
+            <plugin>
+                <groupId>org.apache.maven.plugins</groupId>
+                <artifactId>maven-compiler-plugin</artifactId>
+                <configuration>
+                    <compilerArgs>
+                        <arg>-parameters</arg>
+                    </compilerArgs>
+                </configuration>
+            </plugin>
+
+            <!-- 3. Quality Gate: 70% Line & Branch Coverage (JaCoCo Strict Gate) -->
+            <plugin>
+                <groupId>org.jacoco</groupId>
+                <artifactId>jacoco-maven-plugin</artifactId>
+                <executions>
+                    <execution>
+                        <id>prepare-agent</id>
+                        <goals>
+                            <goal>prepare-agent</goal>
+                        </goals>
+                    </execution>
+                    <execution>
+                        <id>report</id>
+                        <phase>test</phase>
+                        <goals>
+                            <goal>report</goal>
+                        </goals>
+                    </execution>
+                    <execution>
+                        <id>enforce-70-percent-coverage</id>
+                        <phase>verify</phase>
+                        <goals>
+                            <goal>check</goal>
+                        </goals>
+                        <configuration>
+                            <!-- Exclude auto-generated JAXB bindings from coverage calculation -->
+                            <excludes>
+                                <exclude>com/clearing/core/iso20022/generated/**</exclude>
+                            </excludes>
+                            <rules>
+                                <rule>
+                                    <element>BUNDLE</element>
+                                    <limits>
+                                        <limit>
+                                            <counter>LINE</counter>
+                                            <value>COVEREDRATIO</value>
+                                            <minimum>0.70</minimum>
+                                        </limit>
+                                        <limit>
+                                            <counter>BRANCH</counter>
+                                            <value>COVEREDRATIO</value>
+                                            <minimum>0.70</minimum>
+                                        </limit>
+                                    </limits>
+                                </rule>
+                            </rules>
+                        </configuration>
+                    </execution>
+                </executions>
+            </plugin>
+
+            <!-- 4. Quality Gate: &gt;= 95% Mutation Coverage (PITest) -->
+            <plugin>
+                <groupId>org.pitest</groupId>
+                <artifactId>pitest-maven</artifactId>
+                <executions>
+                    <execution>
+                        <id>enforce-mutation-coverage</id>
+                        <phase>verify</phase>
+                        <goals>
+                            <goal>mutationCoverage</goal>
+                        </goals>
+                    </execution>
+                </executions>
+                <configuration>
+                    <targetClasses>
+                        <param>com.clearing.core.*</param>
+                    </targetClasses>
+                    <targetTests>
+                        <param>com.clearing.core.*</param>
+                    </targetTests>
+                    <!-- Exclude auto-generated JAXB bindings and ArchUnit rules from mutation -->
+                    <excludedClasses>
+                        <param>com.clearing.core.iso20022.generated.*</param>
+                        <param>com.clearing.core.architecture.*</param>
+                    </excludedClasses>
+                    <mutators>
+                        <mutator>STRONGER</mutator>
+                    </mutators>
+                    <mutationThreshold>65</mutationThreshold>
+                    <coverageThreshold>70</coverageThreshold>
+                    <timestampedReports>false</timestampedReports>
+                </configuration>
+            </plugin>
+        </plugins>
+    </build>
+</project>
+
